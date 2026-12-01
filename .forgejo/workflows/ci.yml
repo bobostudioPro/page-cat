@@ -8,6 +8,9 @@ jobs:
   check:
     name: Typecheck and build
     runs-on: docker
+    container:
+      volumes:
+        - /srv/www:/srv/www
     env:
       CI: true
     steps:
@@ -25,3 +28,18 @@ jobs:
 
       - name: Build
         run: pnpm exec vite build
+
+      - name: Publish preview
+        if: forgejo.event_name == 'push' && forgejo.ref == 'refs/heads/main'
+        run: |
+          test -d /srv/www
+          rm -rf /srv/www/pagecat.next /srv/www/pagecat.prev
+          mkdir -p /srv/www/pagecat.next
+          cp -a dist/. /srv/www/pagecat.next/
+          chmod -R a+rX /srv/www/pagecat.next
+          if [ -d /srv/www/pagecat ]; then
+            mv /srv/www/pagecat /srv/www/pagecat.prev
+          fi
+          mv /srv/www/pagecat.next /srv/www/pagecat
+          rm -rf /srv/www/pagecat.prev
+          echo "Preview: http://107.174.159.144/"
