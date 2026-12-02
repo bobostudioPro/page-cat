@@ -3,15 +3,17 @@ import type { Book } from '../../types';
 
 export function BookOpenOverlay({ book, onDone }: { book: Book; onDone: () => void }) {
   const done = useRef(false);
+  const onDoneRef = useRef(onDone);
+  onDoneRef.current = onDone;
   useEffect(() => {
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const timer = window.setTimeout(() => {
       if (done.current) return;
       done.current = true;
-      onDone();
+      onDoneRef.current();
     }, reduced ? 220 : 1320);
     return () => window.clearTimeout(timer);
-  }, [onDone]);
+  }, []);
 
   const title = book.titleZh || book.title;
   const author = book.authorZh || book.author;
