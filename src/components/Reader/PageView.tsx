@@ -14,7 +14,6 @@ type Props = {
   flashId?: string;
   scrollRoot: RefObject<HTMLDivElement | null>;
   onRectsResolved: (id: string, rects: Annotation['rects']) => void;
-  onRendered?: (page: number) => void;
 };
 
 export function PageView({
@@ -28,7 +27,6 @@ export function PageView({
   flashId,
   scrollRoot,
   onRectsResolved,
-  onRendered,
 }: Props) {
   const blockRef = useRef<HTMLDivElement>(null);
   const pageRef = useRef<HTMLDivElement>(null);
@@ -120,7 +118,6 @@ export function PageView({
         if (cancelled || gen !== generation.current) return;
         setStatus('ready');
         setTextLayerEl(textHost);
-        onRendered?.(pageNumber);
       } catch (err) {
         if ((err as Error)?.name === 'RenderingCancelledException') return;
         if (!cancelled) {
@@ -166,6 +163,7 @@ export function PageView({
       <div
         className={`pdf-page ${status === 'loading' ? 'is-loading' : ''}`}
         ref={pageRef}
+        data-status={status}
         style={{ width: size.w, height: size.h }}
         data-page={pageNumber}
       >

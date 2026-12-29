@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowRight, BookOpen, Clock3, CloudUpload, Search, Settings2, X } from 'lucide-react';
+import { BookOpen, BookMarked, Files, ChartPie, CloudUpload, MoonStar, Sun, Plus, Search, Settings, X } from 'lucide-react';
 import { useLibrary } from '../state/library';
 import { Logo } from '../components/ui/Logo';
+import { useStudy } from '../components/Shelf/Study';
 import { Shelf } from '../components/Shelf/Shelf';
 import { BookOpenOverlay } from '../components/Shelf/BookOpenOverlay';
 import { BookMenu } from '../components/Shelf/BookMenu';
@@ -58,12 +59,43 @@ function useBeijingNow() {
   return now;
 }
 
+function Greeting() {
+  const now = useBeijingNow();
+  const hour = beijingHour(now);
+  const Icon = hour < 5 || hour >= 18 ? MoonStar : Sun;
+  return <>
+    <div className="hero-kicker">
+      <Icon size={17} />
+      {today(now).replace('星期', '  星期')}
+      <i />
+      <time dateTime={now.toISOString()}>北京时间 {beijingTime(now)}</time>
+    </div>
+    <h1>{greeting(now)}，<em>读书人</em><svg viewBox="0 0 44 42" aria-hidden="true">
+      <path d="M14 5Q15 20 26 20Q15 21 14 36Q13 21 2 20Q13 20 14 5M32 0Q33 8 40 9Q33 10 32 18Q31 10 24 9Q31 8 32 0M33 24Q34 29 38 30Q34 31 33 36Q32 31 28 30Q32 29 33 24"/>
+    </svg></h1>
+  </>;
+}
+
 export function LibraryPage() {
   const navigate = useNavigate();
-  const now = useBeijingNow();
+  const search = useRef<HTMLInputElement>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  useLayoutEffect(() => {
+    if (searchOpen) search.current?.focus();
+  }, [searchOpen]);
+  useEffect(() => {
+    const shortcut = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('[role="dialog"]')) return;
+      if (e.target instanceof HTMLElement && e.target.closest('input,textarea,[contenteditable]')) return;
+      e.preventDefault();
+      setSearchOpen(true);
+      search.current?.focus();
+    };
+    document.addEventListener('keydown', shortcut);
+    return () => document.removeEventListener('keydown', shortcut);
+  }, []);
   const { books, status, error, initialize, removeBook, reorderBooks } = useLibrary();
   const [query, setQuery] = useState('');
-  const [searchOpen, setSearchOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [opening, setOpening] = useState<Book | null>(null);
@@ -72,6 +104,7 @@ export function LibraryPage() {
   const [details, setDetails] = useState<Book | null>(null);
   const [confirmRemove, setConfirmRemove] = useState<Book | null>(null);
   const [dragActive, setDragActive] = useState(false);
+  const { study, companions } = useStudy(dragActive);
   const [incoming, setIncoming] = useState<File[]>([]);
   const dragDepth = useRef(0);
 
@@ -136,7 +169,7 @@ export function LibraryPage() {
   );
 
   const requestOpen = (book: Book) => {
-    if (opening) return;
+    if (pullingId || opening) return;
     setMenu(null);
     setDetails(null);
     setPullingId(book.id);
@@ -194,7 +227,6 @@ export function LibraryPage() {
 
   return (
     <div className="library">
-      <div className="wall-glow" aria-hidden="true" />
       <div className="library-shell">
         <header className="site-header">
           <Logo light />
@@ -202,11 +234,20 @@ export function LibraryPage() {
           <label className={`search-box ${searchOpen ? 'open' : ''}`}>
             <Search size={15} />
             <input
+              ref={search}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  setQuery('');
+                  setSearchOpen(false);
+                  e.currentTarget.blur();
+                }
+              }}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="在书架上找一本书"
+              placeholder="搜索书名或作者"
               aria-label="搜索书架"
             />
+            {!query && <kbd>/</kbd>}
             {query && (
               <button
                 className="search-clear"
@@ -220,84 +261,53 @@ export function LibraryPage() {
               </button>
             )}
           </label>
-          <button className="icon-btn on-dark mobile-search-btn" onClick={() => setSearchOpen((v) => !v)} aria-label="搜索">
-            <Search size={17} />
+          <button className="icon-btn on-dark mobile-search-btn" onClick={() => {
+            setSearchOpen(!searchOpen);
+            if (searchOpen) setQuery('');
+          }} aria-label="搜索">
+            {searchOpen ? <X size={18} /> : <Search size={18} />}
           </button>
           <button className="btn btn-brass header-add" onClick={() => setUploadOpen(true)}>
-            <CloudUpload size={15} />
+            <Plus size={18} />
             上架书籍
           </button>
           <button className="icon-btn on-dark header-settings" onClick={() => setSettingsOpen(true)} aria-label="书房设置">
-            <Settings2 size={18} />
+            <Settings size={20} />
           </button>
         </header>
 
         <section className="hero">
+          {study}
           <div className="hero-copy">
-            <p className="hero-kicker">
-              <span>{today(now)}</span>
-              <span className="kicker-line" aria-hidden="true" />
-              <time className="hero-time" dateTime={now.toISOString()} aria-label={`当前北京时间 ${beijingTime(now)}`}>
-                <Clock3 size={10} aria-hidden="true" />
-                北京时间 {beijingTime(now)}
-              </time>
-            </p>
-            <h1>
-              {greeting(now)}，<em>读书人</em>。
-            </h1>
+            <Greeting />
             <div className="hero-stats">
-              <div>
-                <strong>{books.length}</strong>
-                <span>本藏书</span>
-              </div>
-              <div>
-                <strong>{totalPages.toLocaleString('zh-CN')}</strong>
-                <span>页书页</span>
-              </div>
-              <div>
-                <strong>{Math.round(avgProgress * 100)}%</strong>
-                <span>平均读完</span>
-              </div>
+              <span><BookMarked /> <b>{books.length}</b> 本藏书</span>
+              <span><Files /> <b>{totalPages.toLocaleString('zh-CN')}</b> 页</span>
+              <span><ChartPie /> 平均进度 <b>{Math.round(avgProgress * 100)}%</b></span>
             </div>
-          </div>
-
-          {recent && (
-            <aside className="continue-card">
-              <span className="continue-pin" aria-hidden="true" />
-              <div className="continue-kicker">
-                <span className="pulse-dot" /> 上次读到
-              </div>
-              <div className="continue-main">
-                <div
-                  className="continue-cover"
-                  style={{
-                    backgroundImage: recent.cover ? `url("${recent.cover}")` : undefined,
-                    backgroundColor: recent.cover ? undefined : recent.accent,
-                  }}
-                >
-                  {!recent.cover && <span>{(recent.titleZh || recent.title).slice(0, 2)}</span>}
-                </div>
-                <div className="continue-info">
+            {recent && (
+              <button className="continue-card" onClick={() => requestOpen(recent)}>
+                <span className="continue-cover" style={{ backgroundColor: recent.accent }}>
+                  {recent.cover ? <img src={recent.cover} alt="" /> : (recent.titleZh || recent.title).slice(0, 2)}
+                </span>
+                <span className="continue-info">
+                  <span className="continue-kicker">上次读到</span>
                   <strong>{recent.titleZh || recent.title}</strong>
-                  <em>{recent.authorZh || recent.author}</em>
-                  <div className="continue-progress">
-                    <span style={{ width: `${Math.max(5, (recent.percent ?? 0) * 100)}%` }} />
-                  </div>
                   <span className="continue-meta">
-                    第 {recent.lastPage ?? 1} / {recent.pageCount} 页 · {rerange(recent.percent ?? 0)}
+                    第 {recent.lastPage ?? 1} / {recent.pageCount} 页 <span>{rerange(recent.percent ?? 0)}</span>
                   </span>
-                </div>
-                <button className="continue-action" onClick={() => requestOpen(recent)}>
-                  <BookOpen size={14} />
-                  {recent.percent ? '接着读' : '翻开'}
-                  <ArrowRight size={14} className="arrow" />
-                </button>
-              </div>
-            </aside>
-          )}
+                  <span className="continue-progress">
+                    <span style={{ width: rerange(recent.percent ?? 0) }} />
+                  </span>
+                </span>
+                <span className="continue-action"><BookOpen size={16} />继续阅读</span>
+              </button>
+            )}
+          </div>
         </section>
 
         <Shelf
+          companions={companions}
           books={books}
           query={query}
           pullingId={pullingId}
@@ -306,7 +316,6 @@ export function LibraryPage() {
           onUpload={() => setUploadOpen(true)}
           onClearSearch={() => setQuery('')}
           onReorder={(rows) => void reorderBooks(rows)}
-          dragActive={dragActive}
         />
 
         <footer className="site-footer">

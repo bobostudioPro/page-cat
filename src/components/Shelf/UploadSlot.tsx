@@ -1,10 +1,9 @@
+import { Plus } from 'lucide-react';
+
 export function UploadSlot({ onUpload }: { onUpload: () => void }) {
   return (
-    <button className="upload-slot" onClick={onUpload} aria-label="上架书籍">
-      <span className="slot-book">
-        <span className="slot-plus">+</span>
-      </span>
-      <span className="slot-label">上架书籍</span>
+    <button className="btn btn-brass" onClick={onUpload}>
+      <Plus size={16} />上架第一本书
     </button>
   );
 }

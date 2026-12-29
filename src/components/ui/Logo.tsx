@@ -3,22 +3,11 @@ import { cn } from '../../lib/utils';
 export function CatMark({ className }: { className?: string }) {
   return (
     <svg className={className} viewBox="0 0 64 64" fill="none" aria-hidden="true">
-      <path
-        d="M14 48V26.5C14 18.5 20.5 12 28.5 12h7C43.5 12 50 18.5 50 26.5V48"
-        stroke="currentColor"
-        strokeWidth="3.2"
-        strokeLinecap="round"
-      />
-      <path
-        d="M21.5 48V30.4c0-4.2 3.4-7.6 7.6-7.6h5.8c4.2 0 7.6 3.4 7.6 7.6V48"
-        stroke="currentColor"
-        strokeWidth="2.4"
-        strokeLinecap="round"
-        opacity="0.62"
-      />
-      <path d="M25.5 34.5h1.8M36.7 34.5h1.8" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" />
-      <path d="M29.5 39.4c1.4 1 3.6 1 5 0" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-      <path d="M14 48h36" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" />
+      <g stroke="currentColor" strokeWidth="3.1" strokeLinejoin="round" strokeLinecap="round">
+        <path d="M11 32Q8 27 12 20L12 6Q13 3 25 13Q32 11 39 13Q51 3 52 6L52 20Q56 27 53 32" />
+        <path d="M19 25q3 4 6 0m14 0q3 4 6 0M31 29h2l-1 1zM5 35q15-1 27 7q12-8 27-7v18q-14 0-27 7q-13-7-27-7zM32 42v17"/>
+        <path d="M5 26l8 2m38 0 8-2"/>
+      </g>
     </svg>
   );
 }

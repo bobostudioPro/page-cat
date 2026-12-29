@@ -36,29 +36,13 @@ import { AnnotationPopover } from '../components/Reader/AnnotationPopover';
 import { ReaderSidebar, type ReaderTab } from '../components/Reader/ReaderSidebar';
 import { SelectionTranslationCard } from '../components/Reader/SelectionTranslationCard';
 import { TtsPlayer } from '../components/Reader/TtsPlayer';
-import { PageTurnEffect, type PageTurnState } from '../components/Reader/PageTurnEffect';
+import { PageTurnEffect, type PageTurnHandle } from '../components/Reader/PageTurnEffect';
 import { SettingsDialog } from '../components/ui/SettingsDialog';
 import { useTts } from '../state/tts';
 import { Logo } from '../components/ui/Logo';
 
 type PopoverAnchor = { x: number; y: number; top: number; bottom: number };
 type SidebarState = { open: boolean; tab: ReaderTab };
-function capturePageSnapshot(canvas: HTMLCanvasElement | null | undefined, theme: 'paper' | 'sepia' | 'night') {
-  if (!canvas) return undefined;
-  try {
-    if (theme === 'paper') return canvas.toDataURL('image/jpeg', 0.84);
-    const off = document.createElement('canvas');
-    off.width = canvas.width;
-    off.height = canvas.height;
-    const ctx = off.getContext('2d');
-    if (!ctx) return canvas.toDataURL('image/jpeg', 0.84);
-    ctx.filter = theme === 'sepia' ? 'sepia(0.42) saturate(0.8) brightness(0.95) contrast(1.03)' : 'invert(1) hue-rotate(180deg) brightness(0.9) contrast(1.04)';
-    ctx.drawImage(canvas, 0, 0);
-    return off.toDataURL('image/jpeg', 0.84);
-  } catch {
-    return undefined;
-  }
-}
 
 type SelectionTranslation = {
   source: string;
@@ -111,7 +95,7 @@ export function ReaderPage() {
   const [focusNote, setFocusNote] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [selectionTranslation, setSelectionTranslation] = useState<SelectionTranslation | null>(null);
-  const [pageTurn, setPageTurn] = useState<PageTurnState | null>(null);
+  const pageTurn = useRef<PageTurnHandle>(null);
   const speaking = useTts((s) => s.speaking);
 
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -121,21 +105,12 @@ export function ReaderPage() {
   const tabInitialized = useRef(false);
   const lastScale = useRef(1);
   const flashTimer = useRef<number | undefined>(undefined);
-  const pageTurnTimer = useRef<number | undefined>(undefined);
-  const renderedPages = useRef(new Set<number>());
-  const pageTurnTarget = useRef<number | undefined>(undefined);
-  const pageTurnSerial = useRef(0);
-  const turning = useRef(false);
 
   const theme = settings.readerTheme;
   const activeAnnotation = activeAnnotationId ? annotations.find((a) => a.id === activeAnnotationId) ?? null : null;
   const activeNote = activeAnnotation?.noteId ? notes.find((n) => n.id === activeAnnotation.noteId) : undefined;
   const switchReadMode = (mode: 'paged' | 'scroll') => {
     if (mode === readMode) return;
-    pageTurnSerial.current += 1;
-    if (pageTurnTimer.current) window.clearTimeout(pageTurnTimer.current);
-    setPageTurn(null);
-    turning.current = false;
     setReadMode(mode);
     if (mode === 'paged') {
       requestAnimationFrame(() => scrollRef.current?.scrollTo({ top: 0, left: 0, behavior: 'auto' }));
@@ -290,102 +265,10 @@ export function ReaderPage() {
     scroll.scrollTo({ top: 0, left: 0, behavior: 'auto' });
   }, [readMode]);
 
-  const showPageTurn = async (direction: 'next' | 'prev', targetPage?: number) => {
-    const scroll = scrollRef.current;
-    if (!scroll) return;
-    const serial = ++pageTurnSerial.current;
-    const scrollRect = scroll.getBoundingClientRect();
-    const blocks = [...scroll.querySelectorAll<HTMLElement>('.page-block')];
-    const nearest = blocks
-      .filter((block) => {
-        const r = block.getBoundingClientRect();
-        return r.bottom > scrollRect.top + 70 && r.top < scrollRect.bottom - 40;
-      })
-      .sort((a, b) => {
-        const ra = a.getBoundingClientRect();
-        const rb = b.getBoundingClientRect();
-        return Math.abs(ra.top - scrollRect.top) - Math.abs(rb.top - scrollRect.top);
-      })[0];
-    const pageEl = nearest?.querySelector<HTMLElement>('.pdf-page');
-    if (!pageEl) return;
-    const rect = pageEl.getBoundingClientRect();
-    const top = Math.max(62, scrollRect.top + 20);
-    const height = Math.min(rect.height, window.innerHeight - top - 8);
-    if (height < 120 || rect.width < 80) return;
-    turning.current = true;
-
-    const currentBlock = pageEl.closest('.page-block') as HTMLElement | null;
-    const currentPage = Number(currentBlock?.dataset.page);
-    let image = capturePageSnapshot(pageEl.querySelector<HTMLCanvasElement>('canvas'), theme);
-    let nextImage: string | undefined;
-
-    if (targetPage) {
-      if (targetPage === currentPage) {
-        nextImage = image;
-      } else {
-        const existing = scroll.querySelector<HTMLCanvasElement>(`.page-block[data-page="${targetPage}"] .pdf-page canvas`);
-        nextImage = capturePageSnapshot(existing, theme);
-      }
-      if (!nextImage && doc) {
-        try {
-          const target = await doc.getPage(targetPage);
-          const viewport = target.getViewport({ scale });
-          const off = document.createElement('canvas');
-          off.width = Math.max(1, Math.floor(viewport.width));
-          off.height = Math.max(1, Math.floor(viewport.height));
-          const ctx = off.getContext('2d');
-          if (ctx) {
-            ctx.fillStyle = '#ffffff';
-            ctx.fillRect(0, 0, off.width, off.height);
-            await target.render({ canvas: off, viewport, background: '#ffffff' }).promise;
-            nextImage = capturePageSnapshot(off, theme);
-          }
-          target.cleanup();
-        } catch {
-          nextImage = undefined;
-        }
-      }
-    }
-
-    if (serial !== pageTurnSerial.current) return;
-    if (pageTurnTimer.current) window.clearTimeout(pageTurnTimer.current);
-    pageTurnTarget.current = targetPage;
-    const started = performance.now();
-    setPageTurn({
-      id: serial,
-      direction,
-      image,
-      nextImage,
-      rect: { left: rect.left, top, width: rect.width, height },
-    });
-    const finish = () => {
-      const target = pageTurnTarget.current;
-      const ready = !target || renderedPages.current.has(target);
-      if (serial !== pageTurnSerial.current) return;
-      if (ready || performance.now() - started > 2600) {
-        if (target) scrollToPage(target, 'auto');
-        window.setTimeout(() => {
-          if (serial !== pageTurnSerial.current) return;
-          if (target) scrollToPage(target, 'auto');
-          window.setTimeout(() => {
-            if (serial !== pageTurnSerial.current) return;
-            setPageTurn(null);
-            turning.current = false;
-          }, 160);
-        }, 140);
-        return;
-      }
-      pageTurnTimer.current = window.setTimeout(finish, 70);
-    };
-    pageTurnTimer.current = window.setTimeout(finish, 1120);
-  };
-
-  const turnToPage = (direction: 'next' | 'prev', page: number) => {
-    if (readMode === 'scroll') {
-      scrollToPage(page, 'smooth');
-      return;
-    }
-    void showPageTurn(direction, page).finally(() => scrollToPage(page, 'auto'));
+  const turnToPage = (page: number) => {
+    if (readMode === 'scroll') scrollToPage(page, 'smooth');
+    else if (pageTurn.current) pageTurn.current.go(page);
+    else scrollToPage(page);
   };
 
   useEffect(() => {
@@ -579,12 +462,11 @@ export function ReaderPage() {
 
   const jumpTo = (page: number, annotationId?: string) => {
     if (readMode === 'scroll') scrollToPage(page, 'smooth');
-    else if (page !== currentPage) turnToPage(page > currentPage ? 'next' : 'prev', page);
+    else if (page !== currentPage) turnToPage(page);
     else scrollToPage(page);
     if (annotationId) {
       setFlashId(annotationId);
       if (flashTimer.current) window.clearTimeout(flashTimer.current);
-      if (pageTurnTimer.current) window.clearTimeout(pageTurnTimer.current);
       flashTimer.current = window.setTimeout(() => setFlashId(undefined), 1800);
     }
     if (window.innerWidth <= 1024) setSidebar((s) => ({ ...s, open: false }));
@@ -592,7 +474,7 @@ export function ReaderPage() {
 
   const jumpToPanel = (page: number) => {
     if (readMode === 'scroll') scrollToPage(page, 'smooth');
-    else if (page !== currentPage) turnToPage(page > currentPage ? 'next' : 'prev', page);
+    else if (page !== currentPage) turnToPage(page);
     else scrollToPage(page);
   };
 
@@ -645,7 +527,7 @@ export function ReaderPage() {
       return;
     }
     if (page !== currentPage) {
-      turnToPage(page > currentPage ? 'next' : 'prev', page);
+      turnToPage(page);
       if (title) {
         window.setTimeout(() => scrollToHeading(title, 'auto'), 1500);
         window.setTimeout(() => scrollToHeading(title, 'auto'), 2300);
@@ -672,9 +554,9 @@ export function ReaderPage() {
 
   const goPage = (delta: number) => {
     if (!book) return;
-    const next = clamp(currentPage + delta, 1, book.pageCount);
-    if (next !== currentPage) turnToPage(delta > 0 ? 'next' : 'prev', next);
-    else scrollToPage(next);
+    const from = pageTurn.current?.destination() ?? currentPage;
+    const next = clamp(from + delta, 1, book.pageCount);
+    if (next !== from) turnToPage(next);
   };
 
   const commitPageDraft = () => {
@@ -682,7 +564,7 @@ export function ReaderPage() {
     const value = Number(pageDraft);
     if (Number.isFinite(value) && value >= 1) {
       const target = clamp(Math.round(value), 1, book.pageCount);
-      if (target !== currentPage) turnToPage(target > currentPage ? 'next' : 'prev', target);
+      if (target !== currentPage) turnToPage(target);
       else scrollToPage(target);
     } else {
       setPageDraft(String(currentPage));
@@ -723,7 +605,7 @@ export function ReaderPage() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [book?.id, currentPage, book?.pageCount, theme]);
+  }, [book?.id, currentPage, book?.pageCount, theme, readMode]);
 
   useEffect(() => {
     return () => {
@@ -853,7 +735,7 @@ export function ReaderPage() {
             <button
               className={readMode === 'paged' ? 'active' : ''}
               onClick={() => switchReadMode('paged')}
-              title="拟物翻页"
+              title="拟物翻页 · 可拖动左右页角"
               aria-label="拟物翻页"
               aria-pressed={readMode === 'paged'}
             >
@@ -940,20 +822,23 @@ export function ReaderPage() {
             )}
             {baseReady ? (
               readMode === 'paged' ? (
-                <PageView
-                  key={currentPage}
-                  doc={doc!}
-                  pageNumber={currentPage}
-                  scale={scale}
-                  baseWidth={base.w}
-                  baseHeight={base.h}
-                  annotations={annotations}
-                  activeId={activeAnnotationId ?? undefined}
-                  flashId={flashId}
-                  scrollRoot={scrollRef}
-                  onRendered={(page) => renderedPages.current.add(page)}
-                  onRectsResolved={(id, rects) => void annStore.setRects(id, rects)}
-                />
+                <PageTurnEffect ref={pageTurn} page={currentPage} count={totalPages} theme={theme}
+                  scale={scale} onCommit={scrollToPage}>
+                  {(number) => (
+                    <PageView
+                      doc={doc!}
+                      pageNumber={number}
+                      scale={scale}
+                      baseWidth={base.w}
+                      baseHeight={base.h}
+                      annotations={annotations}
+                      activeId={activeAnnotationId ?? undefined}
+                      flashId={flashId}
+                      scrollRoot={scrollRef}
+                      onRectsResolved={(id, rects) => void annStore.setRects(id, rects)}
+                    />
+                  )}
+                </PageTurnEffect>
               ) : (
                 Array.from({ length: totalPages }, (_, index) => (
                   <PageView
@@ -967,7 +852,6 @@ export function ReaderPage() {
                     activeId={activeAnnotationId ?? undefined}
                     flashId={flashId}
                     scrollRoot={scrollRef}
-                    onRendered={(page) => renderedPages.current.add(page)}
                     onRectsResolved={(id, rects) => void annStore.setRects(id, rects)}
                   />
                 ))
@@ -1092,7 +976,6 @@ export function ReaderPage() {
         <i><span style={{ width: `${percent * 100}%` }} /></i>
       </div>
 
-      <PageTurnEffect key={pageTurn?.id ?? 0} turn={pageTurn} theme={theme} />
       <TtsPlayer />
       <SettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </div>

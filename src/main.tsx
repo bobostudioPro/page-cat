@@ -5,6 +5,8 @@ import './styles/base.css';
 import './styles/brand.css';
 import './styles/ui.css';
 import './styles/shelf.css';
+import './styles/library.css';
+import './styles/study.css';
 import './styles/reader.css';
 import './styles/ai.css';
 

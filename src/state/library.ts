@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { Book, SeedManifest } from '../types';
-import { putBook, putBooks, getBook, listBooks, deleteBook, removeAnnotation, listAnnotations } from '../lib/db';
+import { putBook, putBooks, getBook, putFile, listBooks, deleteBook, removeAnnotation, listAnnotations } from '../lib/db';
 import { accentForTitle } from '../lib/utils';
 import { readPdfMeta, closeBookPdf } from '../lib/pdf';
 import { seedLibrary } from '../lib/seed';
@@ -163,6 +163,10 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       if (!books.length) {
         books = await seedLibrary();
       }
+      // Apply the illustrated editions to existing libraries without reseeding them.
+      books = books.map((book) => book.isSample && /^sample-(gatsby|pride|alice|manual|meditations|artofwar)$/.test(book.id)
+        ? { ...book, cover: `${import.meta.env.BASE_URL}covers/${book.id.slice(7)}.webp` }
+        : book);
       books = await dedupeBooks(books);
       books = await ensureShelfRows(books);
       set({ books, status: 'ready' });
@@ -232,7 +236,6 @@ export const useLibrary = create<LibraryState>((set, get) => ({
         percent: 0,
         hasFile: true,
       };
-      const { putFile } = await import('../lib/db');
       await putFile(id, file);
       await putBook(book);
       set({ books: [book, ...get().books] });
@@ -258,7 +261,6 @@ export const useLibrary = create<LibraryState>((set, get) => ({
     if (!book) return;
     const anns = await listAnnotations(id);
     for (const a of anns) await removeAnnotation(a.id);
-    const { deleteBook } = await import('../lib/db');
     await deleteBook(id);
     await closeBookPdf(id);
     set({ books: get().books.filter((b) => b.id !== id) });

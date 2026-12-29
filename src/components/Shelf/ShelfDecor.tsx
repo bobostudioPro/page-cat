@@ -1,105 +1,53 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bug, Droplets, Leaf } from 'lucide-react';
-import { cn } from '../../lib/utils';
+import { Bug, Droplets, Sprout, Sparkle } from 'lucide-react';
 
-type Props = {
-  x?: number;
-  dragging?: boolean;
-  onMoveStart?: (event: React.DragEvent<HTMLButtonElement>) => void;
-  onMoveEnd?: () => void;
-  movable?: boolean;
+const care = {
+  water: { icon: Droplets, name: '浇水', text: '喝饱水啦！' },
+  fertilize: { icon: Sprout, name: '施肥', text: '又长高了一点！' },
+  pest: { icon: Bug, name: '驱虫', text: '小虫子飞走了～' },
 };
+type Care = keyof typeof care;
 
-type Care = 'water' | 'fertilize' | 'pest';
+export function ShelfDecor({ onCare }: { onCare: () => void }) {
+  const [effect, setEffect] = useState<{ type: Care; key: number }>();
+  const timer = useRef(0);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
 
-const CARE_COPY: Record<Care, string> = {
-  water: '喝饱了，叶子亮亮的。',
-  fertilize: '加点养分，慢慢长。',
-  pest: '小虫子走开了。',
-};
-
-export function ShelfDecor({ x = 80, dragging = false, movable = true, onMoveStart, onMoveEnd }: Props) {
-  const [care, setCare] = useState<Care | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
-  const timer = useRef<number | null>(null);
-  const bubbleTimer = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (timer.current) window.clearTimeout(timer.current);
-      if (bubbleTimer.current) window.clearTimeout(bubbleTimer.current);
-    };
-  }, []);
-
-  const act = (kind: Care) => {
-    if (timer.current) window.clearTimeout(timer.current);
-    if (bubbleTimer.current) window.clearTimeout(bubbleTimer.current);
-    setCare(kind);
-    setMessage(CARE_COPY[kind]);
-    timer.current = window.setTimeout(() => setCare(null), 1600);
-    bubbleTimer.current = window.setTimeout(() => setMessage(null), 2800);
+  const act = (type: Care) => {
+    window.clearTimeout(timer.current);
+    setEffect({ type, key: performance.now() });
+    onCare();
+    timer.current = window.setTimeout(() => setEffect(undefined), 2300);
   };
 
   return (
-    <div
-      className={cn('shelf-decor', dragging && 'decor-dragging', care && `care-${care}`)}
-      style={{ left: `clamp(8px, ${x}%, calc(100% - 134px))`, right: 'auto' } as React.CSSProperties}
-    >
-      {message && (
-        <div className="plant-bubble" role="status">
-          {message}
-          <span className="plant-bubble-tail" aria-hidden="true" />
-        </div>
-      )}
-
-      <div className="plant-care" role="group" aria-label="照看盆栽">
-        <button onClick={() => act('water')} title="浇水" aria-label="给盆栽浇水">
-          <Droplets size={12} />
-        </button>
-        <button onClick={() => act('fertilize')} title="施肥" aria-label="给盆栽施肥">
-          <Leaf size={12} />
-        </button>
-        <button onClick={() => act('pest')} title="驱虫" aria-label="给盆栽驱虫">
-          <Bug size={12} />
-        </button>
-      </div>
-
-      <div className="deco-stack" aria-hidden="true">
-        <span className="deco-book b1" />
-        <span className="deco-book b2" />
-        <span className="deco-book b3" />
-        <span className="deco-plant">
-          <img src={`${import.meta.env.BASE_URL}decor/plant-ai.webp`} alt="" draggable={false} />
-          {care && (
-            <span className={`plant-vfx ${care}`} aria-hidden="true">
-              {Array.from({ length: 6 }, (_, i) => <i key={i} style={{ '--i': i } as React.CSSProperties} />)}
-            </span>
-          )}
-        </span>
-      </div>
-
-      {movable && <button
-        className="decor-grip plant-grip"
-        draggable
-        onDragStart={(event) => {
-          event.stopPropagation();
-          const root = event.currentTarget.closest('.shelf-decor') as HTMLElement | null;
-          if (root) event.dataTransfer.setDragImage(root, 62, 50);
-          onMoveStart?.(event);
+    <div className={`plant-stage ${effect?.type ?? ''}`}>
+      <button className="plant-pot" aria-label="轻点盆栽浇水" onClick={() => act('water')}
+        onPointerMove={(e) => {
+          const rect = e.currentTarget.getBoundingClientRect();
+          const offset = (e.clientX - rect.left) / rect.width - .5;
+          e.currentTarget.style.setProperty('--gleam', (offset + .5) * 100 + '%');
         }}
-        onDragEnd={() => onMoveEnd?.()}
-        aria-label="拖动移动盆栽"
-        title="拖动移动盆栽"
-      >
-        <span className="grip-dots" aria-hidden="true">
-          <i />
-          <i />
-          <i />
-          <i />
-          <i />
-          <i />
-        </span>
-      </button>}
+        onPointerLeave={(e) => e.currentTarget.style.removeProperty('--gleam')}>
+        <img src={`${import.meta.env.BASE_URL}decor/pothos.webp`} alt="" draggable={false} />
+      </button>
+      <div role="group" className="desk-actions" aria-label="照看盆栽">
+        {(Object.keys(care) as Care[]).map((key) => {
+          const { name, icon: Icon } = care[key];
+          return <button key={key} aria-label={`给盆栽${name}`} onClick={() => act(key)}>
+            <Icon size={15} />{name}
+          </button>;
+        })}
+      </div>
+      <div role="status" className="feedback">{effect && <span key={effect.key}>{care[effect.type].text}</span>}</div>
+      {effect && <div key={effect.key} className="plant-vfx" aria-hidden="true">
+        {Array.from({ length: effect.type === 'pest' ? 2 : 8 }, (_, i) => {
+          const Icon = effect.type === 'pest' ? Bug : Sparkle;
+          return <i key={i} style={{ left: (14 + i * 29 % 79) + '%', animationDelay: .09 * i + 's' }}>
+            {effect.type !== 'water' && <Icon size={14} fill="currentColor" />}
+          </i>;
+        })}
+      </div>}
     </div>
   );
 }

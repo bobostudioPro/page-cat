@@ -1,289 +1,133 @@
 import { useEffect, useRef, useState } from 'react';
+import { Fish, Heart, Volleyball } from 'lucide-react';
 import { cn } from '../../lib/utils';
 
-type CatMood = 'sleeping' | 'awake' | 'happy' | 'playing' | 'eating' | 'stretching';
-
-const petLines = ['呼噜呼噜…', '再摸一下。', '这里很暖和。', '你的手上有书香。'];
-const playLines = ['抓到你了！', '毛线球比书好玩。', '再来一次！'];
-const feedLines = ['小鱼干！', '吃饱了才有力气读书。', '慢慢吃，不着急。'];
-const idleLines = ['喵。', '今天读哪一本？', '一本书不必读完，也可以被好好爱过。', '要不要休息一下？'];
-
-const heartSpots = [
-  { x: -18, y: -24, d: 0 },
-  { x: 8, y: -34, d: 0.12 },
-  { x: 24, y: -18, d: 0.24 },
-  { x: -4, y: -8, d: 0.36 },
-  { x: 34, y: -32, d: 0.48 },
-];
-
-type Props = {
-  dragActive?: boolean;
-  x?: number;
-  dragging?: boolean;
-  onMoveStart?: (event: React.DragEvent<HTMLButtonElement>) => void;
-  onMoveEnd?: () => void;
-  movable?: boolean;
+const actions = {
+  happy: { label: '摸摸', icon: Heart, line: '呼噜呼噜…', duration: 1900 },
+  eating: { label: '喂食', icon: Fish, line: '是小鱼干！', duration: 2500 },
+  playing: { label: '逗猫', icon: Volleyball, line: '抓到啦！', duration: 2050 },
+  stretching: { label: '伸懒腰', icon: Heart, line: '伸个懒腰～', duration: 1800 },
 };
+const poses = ['sleeping', 'awake', 'happy', 'watching', 'playing', 'stretching'] as const;
+const decor = `${import.meta.env.BASE_URL}decor/`;
+type Action = keyof typeof actions;
+type Props = { watching: boolean; plantRight: boolean; dragActive: boolean };
 
-export function ShelfCat({ dragActive = false, x = 82, dragging = false, movable = true, onMoveStart, onMoveEnd }: Props) {
-  const [mood, setMood] = useState<CatMood>('sleeping');
-  const [bubble, setBubble] = useState<string | null>(null);
-  const [hearts, setHearts] = useState(0);
-  const [blinking, setBlinking] = useState(false);
-  const [look, setLook] = useState({ x: 0, y: 0 });
+export function ShelfCat({ watching, plantRight, dragActive }: Props) {
+  const [action, setAction] = useState<Action>();
+  const [awake, setAwake] = useState(false);
+  const [beat, setBeat] = useState(0);
+  const stage = useRef<HTMLDivElement>(null);
+  const [lookingUp, setLookingUp] = useState(false);
+  const timer = useRef(0);
+  const snooze = useRef(0);
+  const lastPet = useRef(0);
+  const stroke = useRef({ x: 0, y: 0, last: 0, moved: false });
+  const ballStart = useRef(0);
 
-  const actionTimer = useRef<number | null>(null);
-  const bubbleTimer = useRef<number | null>(null);
-  const sleepTimer = useRef<number | null>(null);
-  const clickTimer = useRef<number | null>(null);
-  const greeted = useRef(false);
-  const moodRef = useRef<CatMood>('sleeping');
-  const decorBase = `${import.meta.env.BASE_URL}decor/`;
-  const catImages: Record<CatMood, string> = {
-    sleeping: 'cat-sleeping.webp',
-    awake: 'cat-awake.webp',
-    happy: 'cat-happy.webp',
-    playing: 'cat-playing.webp',
-    eating: 'cat-eating.webp',
-    stretching: 'cat-stretching.webp',
-  };
-  const catImage = catImages[mood];
-
-  const clear = (ref: React.MutableRefObject<number | null>) => {
-    if (ref.current) {
-      window.clearTimeout(ref.current);
-      ref.current = null;
-    }
-  };
-
-  const say = (text: string, duration = 2800) => {
-    clear(bubbleTimer);
-    setBubble(text);
-    bubbleTimer.current = window.setTimeout(() => setBubble(null), duration);
-  };
-
-  const scheduleSleep = (delay = 10000) => {
-    clear(sleepTimer);
-    sleepTimer.current = window.setTimeout(() => {
-      if (moodRef.current === 'awake') {
-        setMood('sleeping');
-        setBubble(null);
-      }
-    }, delay);
-  };
-
-  const setMoodSafe = (next: CatMood) => {
-    moodRef.current = next;
-    setMood(next);
-  };
-
-  const wake = (greet = false) => {
-    clear(sleepTimer);
-    if (moodRef.current === 'sleeping') setMoodSafe('awake');
-    if (greet && !greeted.current) {
-      greeted.current = true;
-      say('喵，你回来啦。摸摸我，或推毛线球。', 3600);
-    }
-    scheduleSleep(14000);
-  };
-
-  const action = (next: CatMood, text: string, duration = 2100, heartsCount = true) => {
-    clear(actionTimer);
-    clear(sleepTimer);
-    setMoodSafe(next);
-    say(text, duration + 300);
-    if (heartsCount) setHearts((n) => n + 1);
-    actionTimer.current = window.setTimeout(() => {
-      if (moodRef.current === next) setMoodSafe('awake');
-      scheduleSleep(11000);
-    }, duration);
-  };
-
-  const pet = () => {
-    wake();
-    action('happy', petLines[Math.floor(Math.random() * petLines.length)], 1900);
-  };
-
-  const play = () => {
-    wake();
-    action('playing', playLines[Math.floor(Math.random() * playLines.length)], 1900);
-  };
-
-  const feed = () => {
-    wake();
-    action('eating', feedLines[Math.floor(Math.random() * feedLines.length)], 2300);
-  };
-
-  const stretch = () => {
-    wake();
-    action('stretching', '伸个懒腰…', 1500, false);
-  };
-
-  const handleCatClick = () => {
-    if (clickTimer.current) {
-      clear(clickTimer);
-      stretch();
-      return;
-    }
-    clickTimer.current = window.setTimeout(() => {
-      clickTimer.current = null;
-      pet();
-    }, 210);
-  };
-
-  const handleMove = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (e.pointerType === 'touch') return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = ((e.clientX - rect.left) / rect.width - 0.5) * 4;
-    const y = ((e.clientY - rect.top) / rect.height - 0.5) * 3;
-    setLook({ x: Math.max(-2, Math.min(2, x)), y: Math.max(-1.5, Math.min(1.5, y)) });
-  };
-
-  useEffect(() => {
-    if (dragActive) {
-      wake();
-      say('咦，又有新书？', 3200);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dragActive]);
-
-  useEffect(() => {
-    const blink = window.setInterval(() => {
-      if (moodRef.current === 'awake' && !bubble) {
-        setBlinking(true);
-        window.setTimeout(() => setBlinking(false), 130);
-      }
-    }, 5200);
-    return () => window.clearInterval(blink);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bubble]);
-
-  useEffect(() => {
-    if (!window.matchMedia('(hover: none)').matches) return;
-    const hint = window.setTimeout(() => {
-      if (moodRef.current === 'sleeping') {
-        wake();
-        say('摸摸我，或推毛线球给我。', 3800);
-      }
-    }, 2800);
-    return () => window.clearTimeout(hint);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => () => {
+    window.clearTimeout(timer.current);
+    window.clearTimeout(snooze.current);
   }, []);
 
-  useEffect(() => {
-    const idle = window.setInterval(() => {
-      if (moodRef.current === 'awake' && !bubble && !dragActive) {
-        say(idleLines[Math.floor(Math.random() * idleLines.length)], 3200);
+  const wake = () => {
+    setAwake(true);
+    window.clearTimeout(snooze.current);
+    snooze.current = window.setTimeout(() => setAwake(false), 6500);
+  };
+
+  const act = (next: Action) => {
+    wake();
+    window.clearTimeout(timer.current);
+    if (next === action) {
+      for (const animation of stage.current?.getAnimations({ subtree: true }) ?? []) {
+        if (animation instanceof CSSAnimation && ['roll', 'serve'].includes(animation.animationName)) {
+          animation.currentTime = 0;
+        }
       }
-    }, 26000);
-    return () => window.clearInterval(idle);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bubble, dragActive]);
-
-  useEffect(() => {
-    for (const name of Object.values(catImages)) {
-      const img = new Image();
-      img.src = `${import.meta.env.BASE_URL}decor/${name}`;
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    setAction(next);
+    setBeat((value) => value + 1);
+    timer.current = window.setTimeout(() => setAction(undefined), actions[next].duration);
+  };
 
-  useEffect(() => {
-    return () => {
-      clear(actionTimer);
-      clear(bubbleTimer);
-      clear(sleepTimer);
-      clear(clickTimer);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const pet = (event: React.MouseEvent) => {
+    if (event.detail && stroke.current.moved) return;
+    const now = performance.now();
+    const double = lastPet.current && now - lastPet.current < 350;
+    lastPet.current = double ? 0 : now;
+    act(double ? 'stretching' : 'happy');
+  };
 
+  const track = (event?: React.PointerEvent<HTMLButtonElement>) => {
+    const box = event?.currentTarget.getBoundingClientRect();
+    if (event && event.currentTarget.hasPointerCapture(event.pointerId)) {
+      const { x, y, last } = stroke.current;
+      const now = performance.now();
+      if (Math.hypot(event.clientX - x, event.clientY - y) > 12 && now - last > 750) {
+        stroke.current = { x: event.clientX, y: event.clientY, last: now, moved: true };
+        lastPet.current = 0;
+        act('happy');
+      }
+    }
+    if (event && box) {
+      const x = (event.clientX - box.left) / box.width;
+      if (x > .69) setLookingUp(true);
+      if (x < .5) setLookingUp(false);
+    } else setLookingUp(false);
+  };
+
+  const mood = action ?? (awake || watching || dragActive ? 'awake' : 'sleeping');
+  const pose = mood === 'eating' ? 'sleeping'
+    : mood === 'awake' && (watching ? plantRight : lookingUp) ? 'watching' : mood;
   return (
-    <div
-      className={cn('shelf-cat', mood, blinking && 'blinking', dragActive && 'drag-alert', dragging && 'decor-dragging')}
-      style={{ left: `clamp(8px, ${x}%, calc(100% - 232px))`, right: 'auto', '--look-x': `${look.x}px`, '--look-y': `${look.y}px` } as React.CSSProperties}
-    >
-      {bubble && (
-        <div className="cat-bubble" role="status">
-          {bubble}
-          <span className="cat-bubble-tail" aria-hidden="true" />
-        </div>
-      )}
-
-      <div className="cat-stage">
-        <span className="cat-zzz" aria-hidden="true">
-          <i>z</i>
-          <i>z</i>
-        </span>
-
-        <button
-          className="cat-pet"
-        onMouseEnter={() => wake(true)}
-        onMouseLeave={() => {
-          setLook({ x: 0, y: 0 });
-          scheduleSleep(7000);
+    <div ref={stage} className={cn('cat-stage', mood, dragActive && 'drag-alert', !action && watching && (plantRight ? 'look-right' : 'look-left'))}>
+      <button className="cat-pet" aria-label="摸摸猫，双击让它伸懒腰"
+        onPointerDown={(e) => {
+          if (!e.isPrimary || e.button !== 0) return;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          stroke.current = { x: e.clientX, y: e.clientY, last: -750, moved: false };
         }}
-        onFocus={() => wake(true)}
-        onPointerMove={handleMove}
-        onClick={handleCatClick}
-        aria-label="摸摸书架上的猫；双击让它伸懒腰"
-        title="摸摸猫 · 双击伸懒腰"
-      >
-        <img className="cat-cushion" src={`${decorBase}cat-cushion.webp`} alt="" draggable={false} />
-        <img className="cat-figure" src={`${decorBase}${catImage}`} alt="" draggable={false} />
+        onPointerEnter={wake} onFocus={wake} onPointerMove={track} onPointerLeave={() => track()} onClick={pet}>
+        {poses.map(name => <img key={name} className={cn('cat-pose', name, pose === name && 'shown')}
+          src={`${decor}tabby-${name}.webp`} draggable={false} alt="" />)}
       </button>
-
-      <button
-        className="cat-toy"
-        onClick={play}
-        aria-label="把毛线球推给猫玩"
-        title="陪猫玩毛线球"
-        style={mood === 'playing' ? { opacity: 0, pointerEvents: 'none' } : undefined}
-      >
-        <img src={`${decorBase}cat-toy.webp`} alt="" draggable={false} />
+      <button className="cat-toy" aria-label="把毛线球推给猫玩"
+        onPointerDown={(e) => {
+          if (!e.isPrimary || e.button !== 0) return;
+          wake();
+          e.currentTarget.style.removeProperty('--roll-from');
+          ballStart.current = e.clientX;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          e.currentTarget.classList.add('rolling');
+        }}
+        onPointerMove={(e) => {
+          const ball = e.currentTarget;
+          if (!ball.hasPointerCapture(e.pointerId)) return;
+          const offset = Math.max(-1, Math.min(.85, (e.clientX - ballStart.current) / ball.clientWidth));
+          ball.style.setProperty('--roll-from', `translateX(${offset * 100}%) rotate(${offset * 115}deg)`);
+        }}
+        onAnimationEnd={(e) => e.currentTarget.style.removeProperty('--roll-from')}
+        onLostPointerCapture={(e) => e.currentTarget.classList.remove('rolling')}
+        onClick={() => act('playing')}>
+        <img src={decor + 'wool.webp'} alt="" draggable={false} />
       </button>
-
-      <button
-        className="cat-bowl"
-        onClick={feed}
-        aria-label="喂猫吃小鱼干"
-        title="喂猫"
-        style={mood === 'eating' ? { opacity: 0, pointerEvents: 'none' } : undefined}
-      >
-        <img src={`${decorBase}cat-bowl.webp`} alt="" draggable={false} />
-      </button>
-
-        <div className="cat-hearts" key={hearts} aria-hidden="true">
-          {hearts > 0 && Array.from({ length: 5 }, (_, i) => (
-            <span key={i} style={{ '--hx': `${heartSpots[i].x}px`, '--hy': `${heartSpots[i].y}px`, '--hd': `${heartSpots[i].d}s` } as React.CSSProperties}>
-              ♥
-            </span>
-          ))}
-        </div>
+      <img className="cat-bowl" src={decor + 'sardines.webp'} alt="" draggable={false} />
+      <div role="status" className="feedback">
+        {action && <span key={beat}>{actions[action].line}</span>}
+        {dragActive && !action && <span>又有新书了？</span>}
       </div>
-
-      {movable && <button
-        className="decor-grip cat-grip"
-        draggable
-        onDragStart={(event) => {
-          event.stopPropagation();
-          const root = event.currentTarget.closest('.shelf-cat') as HTMLElement | null;
-          if (root) event.dataTransfer.setDragImage(root, 112, 80);
-          onMoveStart?.(event);
-        }}
-        onDragEnd={() => onMoveEnd?.()}
-        aria-label="拖动移动猫"
-        title="拖动移动猫"
-      >
-        <span className="grip-dots" aria-hidden="true">
-          <i />
-          <i />
-          <i />
-          <i />
-          <i />
-          <i />
-        </span>
-      </button>}
+      {action === 'happy' && <div className="cat-hearts" key={beat} aria-hidden="true">
+        {[0,1,2].map((i) => <Heart key={i} size={15} fill="currentColor" />)}
+      </div>}
+      <div role="group" className="desk-actions" aria-label="陪猫玩">
+        {(['happy', 'eating', 'playing'] as const).map((key) => {
+          const { icon: Icon, label } = actions[key];
+          return <button key={key} onClick={() => act(key)} title={key === 'happy' ? '双击猫咪伸懒腰' : label}>
+            <Icon size={15} />{label}
+          </button>;
+        })}
+      </div>
     </div>
   );
 }

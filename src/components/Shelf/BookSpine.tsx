@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Ellipsis } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import type { Book } from '../../types';
 import { cn, rerange } from '../../lib/utils';
@@ -14,7 +15,7 @@ type Props = {
   onContext: (book: Book, x: number, y: number) => void;
   onDragStart?: (book: Book, event: React.DragEvent<HTMLDivElement>) => void;
   onDragEnd?: () => void;
-  searchMatch?: boolean;
+  coverView: boolean;
 };
 
 type Tip = { left: number; top: number; below: boolean };
@@ -47,7 +48,7 @@ function shortenSpineTitle(raw: string) {
   return cleaned;
 }
 
-export function BookSpine({ book, shelfIndex, pulling, draggable, dragging, reordering, onOpen, onContext, onDragStart, onDragEnd }: Props) {
+export function BookSpine({ book, coverView, shelfIndex, pulling, draggable, dragging, reordering, onOpen, onContext, onDragStart, onDragEnd }: Props) {
   const timer = useRef<number | null>(null);
   const longPressed = useRef(false);
   const [tip, setTip] = useState<Tip | null>(null);
@@ -70,7 +71,7 @@ export function BookSpine({ book, shelfIndex, pulling, draggable, dragging, reor
   };
 
   const showTip = (el: HTMLElement) => {
-    if (!window.matchMedia('(hover: hover)').matches) return;
+    if (reordering || !window.matchMedia('(hover: hover)').matches) return;
     const rect = el.getBoundingClientRect();
     const tipWidth = 284;
     const left = Math.min(
@@ -96,6 +97,8 @@ export function BookSpine({ book, shelfIndex, pulling, draggable, dragging, reor
     };
   }, [tip]);
 
+  useEffect(() => () => clearTimer(), []);
+
   return (
     <div
       className={cn('spine-wrap', dragging && 'dragging')}
@@ -109,9 +112,9 @@ export function BookSpine({ book, shelfIndex, pulling, draggable, dragging, reor
       onDragEnd={() => onDragEnd?.()}
     >
       <button
-        className={cn('book-spine', pulling && 'pulling')}
+        className={cn(coverView ? 'book-cover' : 'book-spine', pulling && 'pulling')}
         style={{ '--accent': accent } as React.CSSProperties}
-        aria-label={`打开《${title}》。拖动可以换位置。`}
+        aria-label={`打开《${title}》${draggable ? '。拖动可以换位置。' : ''}`}
         onClick={() => {
           setTip(null);
           if (longPressed.current) {
@@ -140,6 +143,7 @@ export function BookSpine({ book, shelfIndex, pulling, draggable, dragging, reor
             onContext(book, e.clientX, e.clientY);
           }, 620);
         }}
+        onPointerCancel={clearTimer}
         onPointerUp={clearTimer}
         onPointerLeave={clearTimer}
         onKeyDown={(e) => {
@@ -151,21 +155,36 @@ export function BookSpine({ book, shelfIndex, pulling, draggable, dragging, reor
           }
         }}
       >
-        <span className="spine-edge" aria-hidden="true" />
-        <span className="spine-cap top" aria-hidden="true" />
-        <span className="spine-cap bottom" aria-hidden="true" />
-        <span className="spine-ornament" aria-hidden="true">
-          <svg viewBox="0 0 20 20"><path d="M4 13.5c0-4 2.6-7 6-7s6 3 6 7" fill="none" stroke="currentColor" strokeWidth="1.2"/><path d="M4.6 13.5h10.8" stroke="currentColor" strokeWidth="1.2"/><circle cx="8.2" cy="10.2" r=".8" fill="currentColor"/><circle cx="12" cy="10.2" r=".8" fill="currentColor"/></svg>
-        </span>
-        <span className={`spine-title ${spineTitleClass}`}>{spineLabel}</span>
-        <span className="spine-author">{author}</span>
-        {progress > 0 && (
-          <span className="spine-progress" aria-hidden="true">
-            <span style={{ height: `${Math.max(8, Math.min(100, progress * 100))}%` }} />
+        {coverView ? (
+          book.cover ? <img src={book.cover} alt="" draggable={false} loading="lazy" /> : <span>{title}</span>
+        ) : <>
+          <span className="spine-edge" aria-hidden="true" />
+          <span className="spine-cap top" aria-hidden="true" />
+          <span className="spine-cap bottom" aria-hidden="true" />
+          <span className="spine-ornament" aria-hidden="true">
+            <svg viewBox="0 0 20 20"><path d="M4 13.5c0-4 2.6-7 6-7s6 3 6 7" fill="none" stroke="currentColor" strokeWidth="1.2"/><path d="M4.6 13.5h10.8" stroke="currentColor" strokeWidth="1.2"/><circle cx="8.2" cy="10.2" r=".8" fill="currentColor"/><circle cx="12" cy="10.2" r=".8" fill="currentColor"/></svg>
           </span>
-        )}
-        {progress > 0 && <span className="spine-ribbon" style={{ height: `${34 + progress * 24}px` }} aria-hidden="true" />}
+          <span className={`spine-title ${spineTitleClass}`}>{spineLabel}</span>
+          <span className="spine-author">{author}</span>
+          {progress > 0 && (
+            <span className="spine-progress" aria-hidden="true">
+              <span style={{ height: `${Math.max(8, Math.min(100, progress * 100))}%` }} />
+            </span>
+          )}
+          {progress > 0 && <span className="spine-ribbon" style={{ height: `${34 + progress * 24}px` }} aria-hidden="true" />}
+        </>}
       </button>
+      {coverView && (
+        <div className="book-foot">
+          {!book.isSample && <span className="user-book-title" title={title}>{title}</span>}
+          {progress > 0 && <span className="book-meter"><i style={{width: rerange(progress)}} /></span>}
+          <span>{progress > 0 ? rerange(progress) : '未读'}</span>
+          <button aria-label={`整理《${title}》`} onClick={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            onContext(book, rect.left, rect.bottom);
+          }}><Ellipsis size={17} /></button>
+        </div>
+      )}
       {tip &&
         createPortal(
           <div
