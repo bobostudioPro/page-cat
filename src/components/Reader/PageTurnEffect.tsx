@@ -7,6 +7,7 @@ import { captureSheet, dragProgress, drawCurl } from './paperCurl';
 
 export type PageTurnHandle = {
   go: (page: number) => void;
+  step: (delta: number) => void;
   destination: () => number;
 };
 
@@ -145,6 +146,7 @@ export const PageTurnEffect = forwardRef<PageTurnHandle, Props>(function PageTur
 
   useImperativeHandle(ref, () => ({
     go: begin,
+    step: (delta: number) => begin((queued.current ?? active.current?.target ?? page) + delta),
     destination: () => queued.current ?? active.current?.target ?? page,
   }));
 

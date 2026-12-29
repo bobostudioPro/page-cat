@@ -14,6 +14,7 @@ import {
   PanelRightOpen,
   Settings2,
   Sparkles,
+  Square,
   Sun,
   ZoomIn,
   Volume2,
@@ -37,12 +38,15 @@ import { ReaderSidebar, type ReaderTab } from '../components/Reader/ReaderSideba
 import { SelectionTranslationCard } from '../components/Reader/SelectionTranslationCard';
 import { TtsPlayer } from '../components/Reader/TtsPlayer';
 import { PageTurnEffect, type PageTurnHandle } from '../components/Reader/PageTurnEffect';
+import { BookSpread } from '../components/Reader/BookSpread';
+import { nextSpreadAnchor, prevSpreadAnchor, spreadOf } from '../components/Reader/spread';
 import { SettingsDialog } from '../components/ui/SettingsDialog';
 import { useTts } from '../state/tts';
 import { Logo } from '../components/ui/Logo';
 
 type PopoverAnchor = { x: number; y: number; top: number; bottom: number };
 type SidebarState = { open: boolean; tab: ReaderTab };
+type ReadMode = 'single' | 'spread' | 'scroll';
 
 type SelectionTranslation = {
   source: string;
@@ -75,12 +79,15 @@ export function ReaderPage() {
   const [viewportWidth, setViewportWidth] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
   const [currentPage, setCurrentPage] = useState(book?.lastPage ?? 1);
-  const [readMode, setReadMode] = useState<'paged' | 'scroll'>(() => {
+  const [readMode, setReadMode] = useState<ReadMode>(() => {
     try {
-      return localStorage.getItem('pagecat.readMode') === 'scroll' ? 'scroll' : 'paged';
+      const saved = localStorage.getItem('pagecat.readMode');
+      if (saved === 'scroll' || saved === 'single' || saved === 'spread') return saved;
+      if (saved === 'paged') return window.innerWidth < 860 ? 'single' : 'spread';
     } catch {
-      return 'paged';
+      // ignore storage errors
     }
+    return typeof window !== 'undefined' && window.innerWidth < 860 ? 'single' : 'spread';
   });
   const [pageDraft, setPageDraft] = useState(String(book?.lastPage ?? 1));
   const [toc, setToc] = useState<OutlineItem[]>(book?.toc ?? []);
@@ -109,10 +116,10 @@ export function ReaderPage() {
   const theme = settings.readerTheme;
   const activeAnnotation = activeAnnotationId ? annotations.find((a) => a.id === activeAnnotationId) ?? null : null;
   const activeNote = activeAnnotation?.noteId ? notes.find((n) => n.id === activeAnnotation.noteId) : undefined;
-  const switchReadMode = (mode: 'paged' | 'scroll') => {
+  const switchReadMode = (mode: ReadMode) => {
     if (mode === readMode) return;
     setReadMode(mode);
-    if (mode === 'paged') {
+    if (mode !== 'scroll') {
       requestAnimationFrame(() => scrollRef.current?.scrollTo({ top: 0, left: 0, behavior: 'auto' }));
     }
   };
@@ -232,9 +239,12 @@ export function ReaderPage() {
     return () => observer.disconnect();
   }, [doc, sidebar.open]);
 
+  const isSpread = readMode === 'spread';
   const gutter = viewportWidth > 1000 ? 58 : viewportWidth > 640 ? 30 : 14;
-  const widthFit = viewportWidth ? Math.max(0.2, (viewportWidth - gutter * 2) / base.w) : 1;
-  const heightFit = viewportHeight ? Math.max(0.2, (viewportHeight - 48) / base.h) : widthFit;
+  const widthFit = viewportWidth
+    ? Math.max(0.2, (viewportWidth - gutter * 2 - (isSpread ? 28 : 0)) / (base.w * (isSpread ? 2 : 1)))
+    : 1;
+  const heightFit = viewportHeight ? Math.max(0.2, (viewportHeight - (isSpread ? 64 : 48)) / base.h) : widthFit;
   const fitScale = Math.min(widthFit, heightFit);
   const effectiveScale = clamp(fitScale * zoom, 0.2, 3.2);
 
@@ -359,6 +369,14 @@ export function ReaderPage() {
           setPopoverAnchor(null);
           return;
         }
+        if (readMode === 'spread' && pageEl.closest('.spread-book') && !el.querySelector('.spread-book.is-turning')) {
+          const layer = pageEl.closest<HTMLElement>('.spread-layer');
+          const num = Number(pageEl.dataset.page);
+          if (layer && !layer.inert && layer.style.visibility !== 'hidden' && num !== currentPage) {
+            setCurrentPage(num);
+            setPageDraft(String(num));
+          }
+        }
         const rect = pageEl.getBoundingClientRect();
         const point = { x: (e.clientX - rect.left) / rect.width, y: (e.clientY - rect.top) / rect.height };
         const found = hitTest(annotationsRef.current, Number(pageEl.dataset.page), point);
@@ -378,7 +396,7 @@ export function ReaderPage() {
       el.removeEventListener('pointerdown', onPointerDown);
       el.removeEventListener('pointerup', onPointerUp);
     };
-  }, [captureSelection, doc, baseReady]);
+  }, [captureSelection, doc, baseReady, readMode, currentPage]);
 
   useEffect(() => {
     let timer: number | undefined;
@@ -460,9 +478,14 @@ export function ReaderPage() {
     setSidebar({ open: true, tab: 'ai' });
   };
 
+  const sameSpread = (page: number) =>
+    readMode === 'spread' && book
+      ? spreadOf(page, book.pageCount).anchor === spreadOf(currentPage, book.pageCount).anchor
+      : false;
+
   const jumpTo = (page: number, annotationId?: string) => {
     if (readMode === 'scroll') scrollToPage(page, 'smooth');
-    else if (page !== currentPage) turnToPage(page);
+    else if (page !== currentPage && !sameSpread(page)) turnToPage(page);
     else scrollToPage(page);
     if (annotationId) {
       setFlashId(annotationId);
@@ -474,7 +497,7 @@ export function ReaderPage() {
 
   const jumpToPanel = (page: number) => {
     if (readMode === 'scroll') scrollToPage(page, 'smooth');
-    else if (page !== currentPage) turnToPage(page);
+    else if (page !== currentPage && !sameSpread(page)) turnToPage(page);
     else scrollToPage(page);
   };
 
@@ -526,6 +549,11 @@ export function ReaderPage() {
       }
       return;
     }
+    if (sameSpread(page)) {
+      if (page !== currentPage) scrollToPage(page);
+      if (title) scrollToHeading(title, 'smooth');
+      return;
+    }
     if (page !== currentPage) {
       turnToPage(page);
       if (title) {
@@ -554,9 +582,12 @@ export function ReaderPage() {
 
   const goPage = (delta: number) => {
     if (!book) return;
-    const from = pageTurn.current?.destination() ?? currentPage;
-    const next = clamp(from + delta, 1, book.pageCount);
-    if (next !== from) turnToPage(next);
+    if (readMode !== 'scroll' && pageTurn.current) {
+      pageTurn.current.step(delta);
+      return;
+    }
+    const next = clamp(currentPage + delta, 1, book.pageCount);
+    if (next !== currentPage) turnToPage(next);
   };
 
   const commitPageDraft = () => {
@@ -564,7 +595,7 @@ export function ReaderPage() {
     const value = Number(pageDraft);
     if (Number.isFinite(value) && value >= 1) {
       const target = clamp(Math.round(value), 1, book.pageCount);
-      if (target !== currentPage) turnToPage(target);
+      if (target !== currentPage && !sameSpread(target)) turnToPage(target);
       else scrollToPage(target);
     } else {
       setPageDraft(String(currentPage));
@@ -693,6 +724,9 @@ export function ReaderPage() {
   }
 
   const totalPages = book.pageCount;
+  const currentSpread = spreadOf(currentPage, totalPages);
+  const canPrevPage = isSpread ? prevSpreadAnchor(currentSpread.anchor) !== null : currentPage > 1;
+  const canNextPage = isSpread ? nextSpreadAnchor(currentSpread.anchor, totalPages) !== null : currentPage < totalPages;
 
   return (
     <div className={`reader theme-${theme} ${sidebar.open ? 'sidebar-open' : ''} ${sidebar.tab === 'ai' ? 'ai-case' : ''}`}>
@@ -708,7 +742,7 @@ export function ReaderPage() {
         </div>
 
         <div className="rt-center">
-          <button className="rt-icon small" onClick={() => goPage(-1)} disabled={currentPage <= 1} aria-label="上一页">
+          <button className="rt-icon small" onClick={() => goPage(-1)} disabled={!canPrevPage} aria-label="上一页">
             <ChevronLeft size={16} />
           </button>
           <div className="rt-page">
@@ -725,7 +759,7 @@ export function ReaderPage() {
             />
             <span>/ {totalPages}</span>
           </div>
-          <button className="rt-icon small" onClick={() => goPage(1)} disabled={currentPage >= totalPages} aria-label="下一页">
+          <button className="rt-icon small" onClick={() => goPage(1)} disabled={!canNextPage} aria-label="下一页">
             <ChevronRight size={16} />
           </button>
         </div>
@@ -733,13 +767,22 @@ export function ReaderPage() {
         <div className="rt-right">
           <div className="rt-mode" role="group" aria-label="阅读模式">
             <button
-              className={readMode === 'paged' ? 'active' : ''}
-              onClick={() => switchReadMode('paged')}
-              title="拟物翻页 · 可拖动左右页角"
-              aria-label="拟物翻页"
-              aria-pressed={readMode === 'paged'}
+              className={readMode === 'spread' ? 'active' : ''}
+              onClick={() => switchReadMode('spread')}
+              title="双页摊开 · 像把书摊在桌上一样翻阅"
+              aria-label="双页摊开"
+              aria-pressed={readMode === 'spread'}
             >
               <BookOpen size={15} />
+            </button>
+            <button
+              className={readMode === 'single' ? 'active' : ''}
+              onClick={() => switchReadMode('single')}
+              title="单页翻页 · 每次翻一页"
+              aria-label="单页翻页"
+              aria-pressed={readMode === 'single'}
+            >
+              <Square size={13} />
             </button>
             <button
               className={readMode === 'scroll' ? 'active' : ''}
@@ -795,15 +838,15 @@ export function ReaderPage() {
       <div className="reader-body">
         <main className="reader-scroll" ref={scrollRef}>
           <div
-            className={`pages ${readMode === 'paged' ? 'single-page' : 'scroll-pages'}`}
-            style={{ ['--page-w' as string]: `${base.w * scale}px` }}
+            className={`pages ${readMode !== 'scroll' ? 'single-page' : 'scroll-pages'} ${isSpread ? 'spread-mode' : ''}`}
+            style={{ ['--page-w' as string]: `${base.w * scale * (isSpread ? 2 : 1)}px` }}
           >
-            {readMode === 'paged' && baseReady && base.w * scale + 96 < viewportWidth && (
+            {readMode !== 'scroll' && baseReady && base.w * scale * (isSpread ? 2 : 1) + 96 < viewportWidth && (
               <>
                 <button
                   className="page-click-zone prev"
                   onClick={() => goPage(-1)}
-                  disabled={currentPage <= 1}
+                  disabled={!canPrevPage}
                   aria-label="点击左侧上一页"
                   title="上一页"
                 >
@@ -812,7 +855,7 @@ export function ReaderPage() {
                 <button
                   className="page-click-zone next"
                   onClick={() => goPage(1)}
-                  disabled={currentPage >= totalPages}
+                  disabled={!canNextPage}
                   aria-label="点击右侧下一页"
                   title="下一页"
                 >
@@ -821,7 +864,25 @@ export function ReaderPage() {
               </>
             )}
             {baseReady ? (
-              readMode === 'paged' ? (
+              readMode === 'spread' ? (
+                <BookSpread ref={pageTurn} page={currentPage} count={totalPages} theme={theme}
+                  scale={scale} pageWidth={base.w * scale} pageHeight={base.h * scale} onCommit={scrollToPage}>
+                  {(number) => (
+                    <PageView
+                      doc={doc!}
+                      pageNumber={number}
+                      scale={scale}
+                      baseWidth={base.w}
+                      baseHeight={base.h}
+                      annotations={annotations}
+                      activeId={activeAnnotationId ?? undefined}
+                      flashId={flashId}
+                      scrollRoot={scrollRef}
+                      onRectsResolved={(id, rects) => void annStore.setRects(id, rects)}
+                    />
+                  )}
+                </BookSpread>
+              ) : readMode === 'single' ? (
                 <PageTurnEffect ref={pageTurn} page={currentPage} count={totalPages} theme={theme}
                   scale={scale} onCommit={scrollToPage}>
                   {(number) => (

@@ -67,7 +67,85 @@ async function checkBooks(page) {
   await expect(page.locator('canvas').first()).toBeVisible();
 }
 
+async function checkSpreadCurl(page) {
+  const book = page.locator('.spread-book');
+  await expect(book).toBeVisible();
+  await expect(page.getByRole('button', { name: '双页摊开' })).toHaveAttribute('aria-pressed', 'true');
+  const left = () => book.getAttribute('data-left').then(Number);
+  const right = () => book.getAttribute('data-right').then(Number);
+  await page.getByLabel('页码').fill('1');
+  await page.getByLabel('页码').press('Enter');
+  await expect(book).toHaveAttribute('data-left', '0');
+  await expect(book).toHaveAttribute('data-right', '1');
+  await expect(page.locator('.endpaper-front .bookplate')).toBeVisible();
+  await expect(page.locator('.spread-half.right .pdf-page[data-status="ready"]')).toBeVisible();
+
+  // Keyboard turns one leaf: endpaper + p1 becomes p2 + p3.
+  await page.keyboard.press('ArrowRight');
+  await expect(book).toHaveClass(/is-turning/);
+  await expect(book).toHaveAttribute('data-left', '2', { timeout: 6000 });
+  await expect(book).toHaveAttribute('data-right', '3');
+  await expect(page.locator('.spread-turn-canvas')).toBeHidden();
+  await expect(page.locator('.spread-half.left .textLayer span').first()).toBeAttached();
+
+  // Dragging the right corner out and back cancels without changing the spread.
+  const rightHalf = page.locator('.spread-half.right');
+  let box = await rightHalf.boundingBox();
+  let x = box.x + box.width - 6, y = box.y + box.height - 16;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - box.width * 0.45, y - 120, { steps: 10 });
+  await expect(page.locator('.spread-turn-canvas')).toBeVisible();
+  await page.mouse.move(x, y, { steps: 8 });
+  await page.mouse.up();
+  await expect(page.locator('.spread-turn-canvas')).toBeHidden({ timeout: 4000 });
+  assert.equal(await left(), 2);
+
+  // Real drag across the spine lands pages 4 and 5.
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x - box.width * 0.3, y - 80, { steps: 12 });
+  await page.mouse.up();
+  await expect(book).toHaveAttribute('data-left', '4', { timeout: 6000 });
+  await expect(book).toHaveAttribute('data-right', '5');
+
+  // Edge button click turns backward one spread (2 and 3).
+  await page.getByRole('button', { name: '翻到上一个跨页' }).click();
+  await expect(book).toHaveAttribute('data-left', '2', { timeout: 6000 });
+  await expect(book).toHaveAttribute('data-right', '3');
+
+  // Non-adjacent page-number jump still lands on the target's spread.
+  await page.getByLabel('页码').fill('11');
+  await page.getByLabel('页码').press('Enter');
+  await expect(book).toHaveAttribute('data-left', '10', { timeout: 6000 });
+  await expect(book).toHaveAttribute('data-right', '11');
+
+  const afterThemes = ['12', '14'];
+  let index = 0;
+  for (const theme of ['sepia', 'night']) {
+    await page.getByRole('button', { name: '切换阅读灯光' }).click();
+    await expect(page.locator('.reader')).toHaveClass(new RegExp(theme));
+    await page.keyboard.press('ArrowRight');
+    await expect(book).toHaveAttribute('data-left', afterThemes[index++], { timeout: 6000 });
+    await expect(page.locator('.spread-turn-canvas')).toBeHidden();
+  }
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.keyboard.press('ArrowLeft');
+  await expect(book).toHaveAttribute('data-left', '12');
+  await expect(book).not.toHaveClass(/is-turning/);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  assert.ok((await left()) > 0 && (await right()) > 0);
+  // Return lighting to paper so single-page theme checks start from paper.
+  await page.getByRole('button', { name: '切换阅读灯光' }).click();
+  await expect(page.locator('.reader')).toHaveClass(/theme-paper/);
+}
+
 async function checkCurl(page) {
+  await checkSpreadCurl(page);
+
+  await page.getByRole('button', { name: '滚动阅读' }).click();
+  await expect(page.locator('.scroll-pages')).toBeVisible();
+  await page.getByRole('button', { name: '单页翻页' }).click();
   const current = page.locator('.sheet.current .pdf-page[data-status="ready"]');
   const curl = page.locator('.page-turn');
   await expect(current).toBeVisible();
@@ -98,13 +176,14 @@ async function checkCurl(page) {
     await expect(curl).toBeVisible();
     await expect(curl).toBeHidden();
   }
-  await page.getByRole('button', { name: '滚动阅读' }).click();
-  await expect(page.locator('.scroll-pages')).toBeVisible();
-  await page.getByRole('button', { name: '拟物翻页' }).click();
+  await page.getByRole('button', { name: '双页摊开' }).click();
+  await expect(page.locator('.spread-book')).toBeVisible();
+  await page.getByRole('button', { name: '单页翻页' }).click();
   await expect(current).toBeVisible();
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.keyboard.press('ArrowLeft');
   await expect(page.locator('.sheet.pending')).toHaveCount(0);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
 }
 
 async function checkTouch(page) {
@@ -137,6 +216,23 @@ async function checkTouch(page) {
   await expect(page.locator('.page-turn')).toBeVisible();
   await touch('touchEnd');
   await expect(current).toHaveAttribute('data-page', String(start + 1));
+
+  // Narrow screens default to single-page mode, and can opt into the open-book spread.
+  await expect(page.locator('.open-overlay')).toHaveCount(0, { timeout: 10000 });
+  await page.getByRole('button', { name: '双页摊开' }).click();
+  await expect(page.locator('.spread-book')).toBeVisible();
+  await expect(page.locator('.spread-half.right .pdf-page[data-status="ready"]')).toBeVisible({ timeout: 10000 });
+  const bounds = await page.evaluate(() => {
+    const last = document.querySelector('.rt-right > button:last-child').getBoundingClientRect();
+    const leftPage = document.querySelector('.spread-half.left').getBoundingClientRect();
+    const rightPage = document.querySelector('.spread-half.right').getBoundingClientRect();
+    return { lastRight: last.right, innerW: innerWidth, docW: document.documentElement.scrollWidth, lw: leftPage.width, gap: rightPage.left - leftPage.right };
+  });
+  assert.ok(bounds.lastRight <= bounds.innerW, 'mobile topbar fits viewport');
+  assert.ok(bounds.docW <= bounds.innerW, 'mobile spread adds no page overflow');
+  assert.ok(bounds.lw > 100 && Math.abs(bounds.gap) < 2, 'mobile spread pages sit side by side');
+  await page.getByRole('button', { name: '单页翻页' }).click();
+  await expect(page.locator('.sheet.current')).toBeVisible();
 }
 
 try {
